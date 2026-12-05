@@ -58,84 +58,111 @@ class ContextWindowType(click.ParamType):
         _fail()
 
 
-@cli.command()
-@click.option('--model-name', '--mn',
-    required=True,
-    help='Public facing name of the model.')
-@click.option('--model-path', '--m',
-    required=True,
-    help='Path to OpenVINO IR converted model.')
-@click.option('--engine', '--en',
-    type=click.Choice(['ovgenai', 'openvino', 'optimum']),
-    required=True,
-    help='Engine used to load the model (ovgenai, openvino, optimum)')
-@click.option('--model-type', '--mt',
-    type=click.Choice([
-        'llm', 'vlm', 'whisper', 'qwen3_asr', 'kokoro',
-        'qwen3_tts_custom_voice', 'qwen3_tts_voice_design', 'qwen3_tts_voice_clone',
-        'emb', 'rerank', 'diffusion',
-    ]),
-    required=True,
-    help='Model type (llm, vlm, whisper, qwen3_asr, kokoro, qwen3_tts_custom_voice, qwen3_tts_voice_design, qwen3_tts_voice_clone, emb, rerank, diffusion)')
-@click.option('--device', '--d',
-    required=True,
-    help='Device(s) to load the model on.')
-@click.option("--runtime-config", "--rtc",
-    default=None,
-    help='OpenVINO runtime configuration as JSON string (e.g., \'{"MODEL_DISTRIBUTION_POLICY": "PIPELINE_PARALLEL"}\').\nDocs: https://searchsavior.github.io/OpenArc/configure/#runtime_config')
-@click.option('--cache-dir', '--cd',
-    required=False,
-    default=None,
-    help='Directory for the OpenVINO model cache. Caching compiled model blobs here speeds up subsequent loads of this model. Relative paths are resolved against the config file, like --model-path.')
-@click.option('--draft-model-path', '--dmp',
-    required=False,
-    default=None,
-    help='Path to draft model for speculative decoding.')
-@click.option('--draft-device', '--dd',
-    required=False,
-    default=None,
-    help='Draft model device.')
-@click.option('--num-assistant-tokens', '--nat',
-    required=False,
-    default=None,
-    type=int,
-    help='Number of tokens draft model generates per step.')
-@click.option('--assistant-confidence-threshold', '--act',
-    required=False,
-    default=None,
-    type=float,
-    help='Confidence threshold for accepting draft tokens.')
-@click.option('--tool-call-parser',
-    type=click.Choice(['qwen35', 'hermes', 'gemma4', 'museglimmer']),
-    required=False,
-    default=None,
-    help='Tool-call output format for this model (qwen35 XML, hermes JSON, gemma4 call syntax, or museglimmer Harmony atem). llm/vlm only; required for tool calling.')
-@click.option('--context-window', '--cw',
-    type=ContextWindowType(),
-    required=False,
-    default=None,
-    help='Opt-in context window (tokens) advertised for this model in the /v1/models response '
-    '(as the OpenAI-standard context_window field and as meta.n_ctx) so clients can size their '
-    "conversation (e.g. for auto-compaction). Omit to leave it unset (nothing is advertised). "
-    "Use 'auto' to advertise the model's own max_position_embeddings read from config.json, "
-    "or a positive integer to advertise that value as-is; a pinned integer larger than the "
-    "model's real max_position_embeddings triggers a loud warning on `openarc serve`/`openarc load`.")
-@config_options
-@click.pass_context
-def add(ctx, model_path, model_name, engine, model_type, device, runtime_config, cache_dir, draft_model_path, draft_device, num_assistant_tokens, assistant_confidence_threshold, tool_call_parser, context_window, **config_values):
-    """- Add a model configuration to the config file.
+# The hand-declared `openarc add` flags, in help-display order. Kept as a list
+# of decorator factories so `openarc run` can attach the exact same flags
+# without keeping a second copy of the declarations.
+_MODEL_OPTION_DECORATORS = [
+    click.option('--model-name', '--mn',
+        required=True,
+        help='Public facing name of the model.'),
+    click.option('--model-path', '--m',
+        required=True,
+        help='Path to OpenVINO IR converted model.'),
+    click.option('--engine', '--en',
+        type=click.Choice(['ovgenai', 'openvino', 'optimum']),
+        required=True,
+        help='Engine used to load the model (ovgenai, openvino, optimum)'),
+    click.option('--model-type', '--mt',
+        type=click.Choice([
+            'llm', 'vlm', 'whisper', 'qwen3_asr', 'kokoro',
+            'qwen3_tts_custom_voice', 'qwen3_tts_voice_design', 'qwen3_tts_voice_clone',
+            'emb', 'rerank', 'diffusion',
+        ]),
+        required=True,
+        help='Model type (llm, vlm, whisper, qwen3_asr, kokoro, qwen3_tts_custom_voice, qwen3_tts_voice_design, qwen3_tts_voice_clone, emb, rerank, diffusion)'),
+    click.option('--device', '--d',
+        required=True,
+        help='Device(s) to load the model on.'),
+    click.option("--runtime-config", "--rtc",
+        default=None,
+        help='OpenVINO runtime configuration as JSON string (e.g., \'{"MODEL_DISTRIBUTION_POLICY": "PIPELINE_PARALLEL"}\').\nDocs: https://searchsavior.github.io/OpenArc/configure/#runtime_config'),
+    click.option('--cache-dir', '--cd',
+        required=False,
+        default=None,
+        help='Directory for the OpenVINO model cache. Caching compiled model blobs here speeds up subsequent loads of this model. Relative paths are resolved against the config file, like --model-path.'),
+    click.option('--draft-model-path', '--dmp',
+        required=False,
+        default=None,
+        help='Path to draft model for speculative decoding.'),
+    click.option('--draft-device', '--dd',
+        required=False,
+        default=None,
+        help='Draft model device.'),
+    click.option('--num-assistant-tokens', '--nat',
+        required=False,
+        default=None,
+        type=int,
+        help='Number of tokens draft model generates per step.'),
+    click.option('--assistant-confidence-threshold', '--act',
+        required=False,
+        default=None,
+        type=float,
+        help='Confidence threshold for accepting draft tokens.'),
+    click.option('--tool-call-parser',
+        type=click.Choice(['qwen35', 'hermes', 'gemma4', 'museglimmer']),
+        required=False,
+        default=None,
+        help='Tool-call output format for this model (qwen35 XML, hermes JSON, gemma4 call syntax, or museglimmer Harmony atem). llm/vlm only; required for tool calling.'),
+    click.option('--context-window', '--cw',
+        type=ContextWindowType(),
+        required=False,
+        default=None,
+        help='Opt-in context window (tokens) advertised for this model in the /v1/models response '
+        '(as the OpenAI-standard context_window field and as meta.n_ctx) so clients can size their '
+        "conversation (e.g. for auto-compaction). Omit to leave it unset (nothing is advertised). "
+        "Use 'auto' to advertise the model's own max_position_embeddings read from config.json, "
+        "or a positive integer to advertise that value as-is; a pinned integer larger than the "
+        "model's real max_position_embeddings triggers a loud warning on `openarc serve`/`openarc load`.")
+]
 
-    \b
-    Model defaults (--temperature, --max-tokens, --max-num-seqs, --guidance-scale,
-    --num-inference-steps, ...) are
-    generated from the pydantic contracts in src/server/schemas/modeling, so
-    they never drift from the request schema. Each help panel below is one
-    config.yaml key. A flag is written to the key that backs it for the chosen
-    --model-type, and a flag that does not apply to that model type is
-    rejected. Only flags you actually pass are written, so everything else
-    keeps using the contract's own default.
+
+def model_options(f):
+    """Attach `openarc add`'s model flags to a command.
+
+    The hand-declared load flags plus every contract-generated flag (via
+    ``config_options``), so a new contract field is available on both
+    ``openarc add`` and ``openarc run`` with no separate edit. Decorators are
+    applied in reverse so click's reversal of ``__click_params__`` restores
+    source order.
     """
+    for decorator in reversed([*_MODEL_OPTION_DECORATORS, config_options]):
+        f = decorator(f)
+    return f
 
+
+def save_model_entry_from_options(
+    ctx,
+    *,
+    model_name,
+    model_path,
+    engine,
+    model_type,
+    device,
+    runtime_config,
+    cache_dir,
+    draft_model_path,
+    draft_device,
+    num_assistant_tokens,
+    assistant_confidence_threshold,
+    tool_call_parser,
+    context_window,
+    config_values,
+):
+    """Validate the add/run flags, build the config.yaml entry, and persist it.
+
+    Shared by `openarc add` and `openarc run`. Exits via ``ctx.exit(1)`` on
+    any validation failure; returns the saved entry.
+    """
     # Validate model path
     if not validate_model_path(model_path):
         console.print(f"[red]Model file check failed! {model_path} does not contain openvino model files OR your chosen path is malformed. Verify chosen path is correct and acquired model files match source on the hub, or the destination of converted model.[/red]")
@@ -218,6 +245,42 @@ def add(ctx, model_path, model_name, engine, model_type, device, runtime_config,
         entry["load_config"]["context_window"] = context_window
 
     ctx.obj.server_config.save_model_entry(model_name, entry)
+    return entry
+
+
+@cli.command()
+@model_options
+@click.pass_context
+def add(ctx, model_path, model_name, engine, model_type, device, runtime_config, cache_dir, draft_model_path, draft_device, num_assistant_tokens, assistant_confidence_threshold, tool_call_parser, context_window, **config_values):
+    """- Add a model configuration to the config file.
+
+    \b
+    Model defaults (--temperature, --max-tokens, --max-num-seqs, --guidance-scale,
+    --num-inference-steps, ...) are
+    generated from the pydantic contracts in src/server/schemas/modeling, so
+    they never drift from the request schema. Each help panel below is one
+    config.yaml key. A flag is written to the key that backs it for the chosen
+    --model-type, and a flag that does not apply to that model type is
+    rejected. Only flags you actually pass are written, so everything else
+    keeps using the contract's own default.
+    """
+    save_model_entry_from_options(
+        ctx,
+        model_name=model_name,
+        model_path=model_path,
+        engine=engine,
+        model_type=model_type,
+        device=device,
+        runtime_config=runtime_config,
+        cache_dir=cache_dir,
+        draft_model_path=draft_model_path,
+        draft_device=draft_device,
+        num_assistant_tokens=num_assistant_tokens,
+        assistant_confidence_threshold=assistant_confidence_threshold,
+        tool_call_parser=tool_call_parser,
+        context_window=context_window,
+        config_values=config_values,
+    )
     console.print(f"[green]Model configuration saved:[/green] {model_name}")
     console.print(f"[dim]Use 'openarc load {model_name}' to load this model.[/dim]")
 

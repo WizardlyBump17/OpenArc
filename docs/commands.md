@@ -83,6 +83,23 @@ This page contains example commands to help you choose models and configure Open
 
     When `--use-api-key` is passed, clients must authenticate with a `Bearer` token matching `OPENARC_API_KEY`. If the environment variable is not set, the server will not start. Without the flag, no authentication is required.
 
+=== "run"
+
+    Combines `openarc add` and `openarc serve start`: writes the model entry to `config.yaml` exactly like `openarc add`, then starts the server with the model loaded.
+
+    ```
+    openarc run \
+      --host 0.0.0.0 \
+      --port 8000 \
+      --model-name test \
+      --model-path /path/to/model/ \
+      --device GPU \
+      --engine ovgenai \
+      --model-type vlm
+    ```
+
+    It accepts every `openarc add` flag (including model defaults like `--temperature`) plus every `openarc serve start` flag. Additional saved models can be loaded at startup alongside the added model with `--load-models` or positional arguments.
+
 === "load"
 
     `openarc load` reads a model's entry from `config.yaml` and loads it onto the OpenArc server.

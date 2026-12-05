@@ -25,6 +25,7 @@ OpenArc includes a command line tool for controlling the server.
 
 - [openarc list](commands.md#list) — List models added to the config.
 - [openarc serve](commands.md#serve) — Start the OpenArc server.
+- [openarc run](commands.md#run) — Add a model and start the server with it loaded.
 - [openarc load](commands.md#load) — Load a model from the config.
 - [openarc status](commands.md#status) — Check loaded models.
 - [openarc bench](commands.md#bench) — Benchmarking tool for LLMs.
