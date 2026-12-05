@@ -104,6 +104,8 @@ def cli(ctx):
     Features:
 
     • Start the OpenArc server.
+
+    • Add a model and run the server with it loaded, in one command.
     
     • Load models into the OpenArc server.
     
@@ -126,7 +128,7 @@ def cli(ctx):
 
 
 # Import command groups to register them with the CLI
-from .groups import add, bench, list, load, serve, status, tool, unload  # noqa: E402, F401
+from .groups import add, bench, list, load, run, serve, status, tool, unload  # noqa: E402, F401
 
 
 if __name__ == "__main__":

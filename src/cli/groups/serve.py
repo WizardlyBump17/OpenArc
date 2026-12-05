@@ -5,9 +5,9 @@ import os
 
 import click
 
-from src.server.utils.context import check_context_window_exceeded
-
 from ..main import cli, console
+from ..modules.load_options import startup_context_window_warning
+from ..modules.serve_start import configure_api_key
 
 
 @cli.group()
@@ -16,24 +16,6 @@ def serve():
     - Start the OpenArc server.
     """
     pass
-
-
-def _startup_context_window_warning(server_config, name: str):
-    """Mirror the server-side check up-front so a pinned context_window larger
-    than the real max_position_embeddings is warned about in the foreground.
-    Advertisement-only; returns None (unset / "auto" / a config that can't be
-    resolved) when there is nothing to warn about."""
-    try:
-        load_config = server_config.get_model_load_config(name)
-    except Exception:
-        return None
-    if load_config is None:
-        return None
-    return check_context_window_exceeded(
-        load_config.model_name,
-        load_config.model_path,
-        load_config.context_window,
-    )
 
 
 @serve.command("start")
@@ -98,19 +80,11 @@ def start(ctx, host, port, load_models, use_api_key, verbose, startup_models):
         for name in models_to_load:
             if name in missing:
                 continue
-            warning = _startup_context_window_warning(ctx.obj.server_config, name)
+            warning = startup_context_window_warning(ctx.obj.server_config, name)
             if warning:
                 console.print(f"[red bold]{warning}[/red bold]\n")
 
-    if use_api_key:
-        if not os.getenv("OPENARC_API_KEY"):
-            console.print("[red]Error: You chose to require an API key but OPENARC_API_KEY has not been set.[/red]")
-            raise SystemExit(1)
-        os.environ["OPENARC_API_KEY_REQUIRED"] = "true"
-        console.print("[blue]OPENARC_API_KEY_REQUIRED=[/blue][green]True[/green] [dim][Clients connecting to the server must authenticate with OPENARC_API_KEY][/dim]")
-    else:
-        os.environ["OPENARC_API_KEY_REQUIRED"] = "false"
-        console.print("[blue]OPENARC_API_KEY_REQUIRED=[/blue][yellow]False[/yellow] [dim][Clients do not need to authenticate.][/dim]")
+    configure_api_key(use_api_key)
 
     console.print(f"[green]Starting OpenArc server on {host}:{port}[/green]")
     start_server(host=host, port=port, verbose=verbose)

@@ -24,6 +24,23 @@ This page contains example commands to help you choose models and configure Open
 
     `openarc add --help` shows one help panel per `config.yaml` key. See [Configuration](configure.md) for per-model-type examples and the full block reference.
 
+=== "run"
+
+    One-shot: adds a model entry to `config.yaml` (like `openarc add`), then starts the server (like `openarc serve start`) and loads that model on startup.
+
+    ```
+    openarc run \
+      --host 0.0.0.0 \
+      --port 8000 \
+      --model-name Test \
+      --model-path /path/to/model/ \
+      --engine ovgenai \
+      --model-type vlm \
+      --device GPU
+    ```
+
+    Accepts every `openarc add` flag plus `serve start`'s `--host`, `--port`, `--use-api-key`, and `-v`. The entry is persisted, so a later `openarc serve start` can load it again with `--load-models Test`.
+
 === "list"
 
     Reads model entries from `config.yaml`.

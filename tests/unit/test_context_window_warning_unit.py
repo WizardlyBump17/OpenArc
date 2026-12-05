@@ -17,8 +17,7 @@ from pathlib import Path
 import pytest  # type: ignore[import]
 import yaml
 
-from src.cli.groups.add import ContextWindowType
-from src.cli.groups.serve import _startup_context_window_warning
+from src.cli.modules.load_options import ContextWindowType, startup_context_window_warning as _startup_context_window_warning
 from src.cli.modules.server_config import ServerConfig
 import src.server.routes.openarc as openarc_module
 from src.server.schemas.registration import (
