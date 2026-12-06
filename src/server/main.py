@@ -88,6 +88,17 @@ async def lifespan(app: FastAPI):
                 logger.info(f"Startup: loaded '{name}'")
             except Exception as e:
                 logger.error(f"Startup: failed to load '{name}': {e}")
+                # `openarc run` requires its model to load: record the failure
+                # so the CLI can report it and exit non-zero, and shut the
+                # server down so it does not keep running without the
+                # requested model. The server object is published on
+                # app.state by start_server(); in reload mode (subprocess) it
+                # is absent and the server simply keeps running.
+                if os.getenv("OPENARC_FAIL_ON_MODEL_LOAD_ERROR", "").lower() == "true":
+                    os.environ["OPENARC_RUN_LOAD_FAILED"] = "true"
+                    uvicorn_server = getattr(app.state, "uvicorn_server", None)
+                    if uvicorn_server is not None:
+                        uvicorn_server.should_exit = True
 
     yield
 

@@ -129,6 +129,10 @@ def start_server(host: str = "0.0.0.0", port: int = 8001, reload: bool = False, 
     Args:
         host: Host to bind the server to
         port: Port to bind the server to
+
+    Returns:
+        The uvicorn Server object that ran, or None when uvicorn did not
+        create one (e.g. reload mode, which runs the app in a subprocess).
     """
 
     # applies only until uvicorn.run() installs the dict config below.
@@ -160,10 +164,19 @@ def start_server(host: str = "0.0.0.0", port: int = 8001, reload: bool = False, 
     print("  - POST   /v1/images/generations")
 
 
-    uvicorn.run(
+    config = uvicorn.Config(
         "src.server.main:app",
         host=host,
         port=port,
         log_config=_build_log_config(verbose),
-        reload=reload
+        reload=reload,
     )
+    server = uvicorn.Server(config)
+    # Expose the server on app.state so the lifespan (which runs inside
+    # server.run(), in this process) can shut it down - e.g. when `openarc run`
+    # detects that its startup model failed to load.
+    from src.server.main import app as _app
+
+    _app.state.uvicorn_server = server
+    server.run()
+    return server
