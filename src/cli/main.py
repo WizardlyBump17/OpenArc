@@ -125,8 +125,9 @@ def cli(ctx):
     ctx.ensure_object(CLIContext)
 
 
-# Import command groups to register them with the CLI
-from .groups import add, bench, list, load, serve, status, tool, unload  # noqa: E402, F401
+# Import command groups to register them with the CLI. run imports add, load and
+# their helpers, so it must be registered after them.
+from .groups import add, bench, list, load, serve, status, tool, unload, run  # noqa: E402, F401
 
 
 if __name__ == "__main__":

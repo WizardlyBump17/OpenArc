@@ -58,6 +58,143 @@ class ContextWindowType(click.ParamType):
         _fail()
 
 
+# Hand-declared load_config flags, plus click's own --help. Everything else in
+# the help comes from the contracts via option_groups().
+_LOAD_OPTIONS = [
+    "help",
+    "model_name",
+    "model_path",
+    "engine",
+    "model_type",
+    "device",
+    "runtime_config",
+    "cache_dir",
+    "draft_model_path",
+    "draft_device",
+    "num_assistant_tokens",
+    "assistant_confidence_threshold",
+    "tool_call_parser",
+    "context_window",
+]
+
+
+def build_model_entry(
+    model_name,
+    model_path,
+    engine,
+    model_type,
+    device,
+    runtime_config=None,
+    cache_dir=None,
+    draft_model_path=None,
+    draft_device=None,
+    num_assistant_tokens=None,
+    assistant_confidence_threshold=None,
+    tool_call_parser=None,
+    context_window=None,
+    config_values=None,
+) -> dict:
+    """Validate flag values and build the models.<name> config entry.
+
+    Shared by `openarc add` and `openarc run`. Raises click.UsageError on bad
+    model paths, malformed --runtime-config JSON, or config options that do not
+    apply to the chosen --model-type.
+    """
+    config_values = config_values or {}
+
+    # Validate model path
+    if not validate_model_path(model_path):
+        raise click.UsageError(
+            f"Model file check failed! {model_path} does not contain openvino model "
+            "files OR your chosen path is malformed. Verify chosen path is correct "
+            "and acquired model files match source on the hub, or the destination "
+            "of converted model."
+        )
+
+    # Parse runtime_config if provided
+    parsed_runtime_config = {}
+    if runtime_config:
+        try:
+            parsed_runtime_config = json.loads(runtime_config)
+            if not isinstance(parsed_runtime_config, dict):
+                raise click.UsageError(
+                    f"Error: runtime_config must be a JSON object (dictionary), got "
+                    f"{type(parsed_runtime_config).__name__}. "
+                    "Example format: '{\"MODEL_DISTRIBUTION_POLICY\": \"PIPELINE_PARALLEL\"}'"
+                )
+        except json.JSONDecodeError as e:
+            raise click.UsageError(
+                f"Error parsing runtime_config JSON: {e}. "
+                "Example format: '{\"MODEL_DISTRIBUTION_POLICY\": \"PIPELINE_PARALLEL\"}'"
+            )
+    # llm/vlm always get a model cache: compiled blobs live alongside the IR.
+    # An explicit CACHE_DIR in --runtime-config wins. Resolved to an absolute
+    # path here because runtime_config values are passed to OpenVINO verbatim,
+    # unlike model_path they are not resolved against the config file.
+    if model_type in ("llm", "vlm"):
+        parsed_runtime_config.setdefault(
+            "CACHE_DIR", str((Path(model_path) / "model_cache").resolve())
+        )
+
+    # Route the contract-flagged values into their blocks. Validation happens
+    # against the contracts themselves, so a bad value is caught here rather
+    # than at model load time.
+    try:
+        scheduler_config, blocks = resolve_config_values(model_type, config_values)
+    except ConfigOptionError as e:
+        raise click.UsageError(f"Error: invalid model configuration options:\n{e}")
+
+    entry = {
+        "load_config": {
+            "model_name": model_name,
+            "model_path": model_path,
+            "model_type": model_type,
+            "engine": engine,
+            "device": device,
+        }
+    }
+
+    # runtime_config / scheduler_config and the request-default blocks are all
+    # siblings of load_config, matching the canonical config.yaml shape.
+    if parsed_runtime_config:
+        entry["runtime_config"] = parsed_runtime_config
+    if scheduler_config:
+        entry["scheduler_config"] = scheduler_config
+    for block_name, payload in blocks.items():
+        entry[block_name] = payload
+
+    # Store the cache directory (resolved relative to the config file at load time)
+    if cache_dir:
+        entry["load_config"]["cache_dir"] = cache_dir
+
+    # Add speculative decoding options if provided
+    if draft_model_path:
+        if not validate_model_path(draft_model_path):
+            raise click.UsageError(
+                f"Model file check failed! {draft_model_path} does not contain "
+                "openvino model files OR your chosen path is malformed. Verify "
+                "chosen path is correct and acquired model files match source on "
+                "the hub, or the destination of converted model."
+            )
+        entry["load_config"]["draft_model_path"] = draft_model_path
+    if draft_device:
+        entry["load_config"]["draft_device"] = draft_device
+    if num_assistant_tokens is not None:
+        entry["load_config"]["num_assistant_tokens"] = num_assistant_tokens
+    if assistant_confidence_threshold is not None:
+        entry["load_config"]["assistant_confidence_threshold"] = assistant_confidence_threshold
+
+    if tool_call_parser:
+        entry["load_config"]["tool_call_parser"] = tool_call_parser
+    else:
+        entry["load_config"]["tool_call_parser"] = resolve_tool_call_parser(model_path)
+
+    if context_window is not None:
+        entry["load_config"]["context_window"] = context_window
+
+    return entry
+
+
 @cli.command()
 @click.option('--model-name', '--mn',
     required=True,
@@ -136,110 +273,31 @@ def add(ctx, model_path, model_name, engine, model_type, device, runtime_config,
     keeps using the contract's own default.
     """
 
-    # Validate model path
-    if not validate_model_path(model_path):
-        console.print(f"[red]Model file check failed! {model_path} does not contain openvino model files OR your chosen path is malformed. Verify chosen path is correct and acquired model files match source on the hub, or the destination of converted model.[/red]")
-        ctx.exit(1)
-
-    # Parse runtime_config if provided
-    parsed_runtime_config = {}
-    if runtime_config:
-        try:
-            parsed_runtime_config = json.loads(runtime_config)
-            if not isinstance(parsed_runtime_config, dict):
-                console.print(f"[red]Error: runtime_config must be a JSON object (dictionary), got {type(parsed_runtime_config).__name__}[/red]")
-                console.print('[yellow]Example format: \'{"MODEL_DISTRIBUTION_POLICY": "PIPELINE_PARALLEL"}\'[/yellow]')
-                ctx.exit(1)
-        except json.JSONDecodeError as e:
-            console.print(f"[red]Error parsing runtime_config JSON:[/red] {e}")
-            console.print('[yellow]Example format: \'{"MODEL_DISTRIBUTION_POLICY": "PIPELINE_PARALLEL"}\'[/yellow]')
-            ctx.exit(1)
-    # llm/vlm always get a model cache: compiled blobs live alongside the IR.
-    # An explicit CACHE_DIR in --runtime-config wins. Resolved to an absolute
-    # path here because runtime_config values are passed to OpenVINO verbatim,
-    # unlike model_path they are not resolved against the config file.
-    if model_type in ("llm", "vlm"):
-        parsed_runtime_config.setdefault(
-            "CACHE_DIR", str((Path(model_path) / "model_cache").resolve())
-        )
-
-    # Route the contract-flagged values into their blocks. Validation happens
-    # against the contracts themselves, so a bad value is caught here rather
-    # than at model load time.
     try:
-        scheduler_config, blocks = resolve_config_values(model_type, config_values)
-    except ConfigOptionError as e:
-        console.print("[red]Error: invalid model configuration options:[/red]")
-        console.print(e)
+        entry = build_model_entry(
+            model_name,
+            model_path,
+            engine,
+            model_type,
+            device,
+            runtime_config=runtime_config,
+            cache_dir=cache_dir,
+            draft_model_path=draft_model_path,
+            draft_device=draft_device,
+            num_assistant_tokens=num_assistant_tokens,
+            assistant_confidence_threshold=assistant_confidence_threshold,
+            tool_call_parser=tool_call_parser,
+            context_window=context_window,
+            config_values=config_values,
+        )
+    except click.UsageError as e:
+        console.print(f"[red]{e.format_message()}[/red]")
         ctx.exit(1)
-
-    entry = {
-        "load_config": {
-            "model_name": model_name,
-            "model_path": model_path,
-            "model_type": model_type,
-            "engine": engine,
-            "device": device,
-        }
-    }
-
-    # runtime_config / scheduler_config and the request-default blocks are all
-    # siblings of load_config, matching the canonical config.yaml shape.
-    if parsed_runtime_config:
-        entry["runtime_config"] = parsed_runtime_config
-    if scheduler_config:
-        entry["scheduler_config"] = scheduler_config
-    for block_name, payload in blocks.items():
-        entry[block_name] = payload
-
-    # Store the cache directory (resolved relative to the config file at load time)
-    if cache_dir:
-        entry["load_config"]["cache_dir"] = cache_dir
-
-    # Add speculative decoding options if provided
-    if draft_model_path:
-        if not validate_model_path(draft_model_path):
-            console.print(f"[red]Model file check failed! {draft_model_path} does not contain openvino model files OR your chosen path is malformed. Verify chosen path is correct and acquired model files match source on the hub, or the destination of converted model.[/red]")
-            ctx.exit(1)
-        entry["load_config"]["draft_model_path"] = draft_model_path
-    if draft_device:
-        entry["load_config"]["draft_device"] = draft_device
-    if num_assistant_tokens is not None:
-        entry["load_config"]["num_assistant_tokens"] = num_assistant_tokens
-    if assistant_confidence_threshold is not None:
-        entry["load_config"]["assistant_confidence_threshold"] = assistant_confidence_threshold
-
-    if tool_call_parser:
-        entry["load_config"]["tool_call_parser"] = tool_call_parser
-    else:
-        entry["load_config"]["tool_call_parser"] = resolve_tool_call_parser(model_path)
-
-    if context_window is not None:
-        entry["load_config"]["context_window"] = context_window
 
     ctx.obj.server_config.save_model_entry(model_name, entry)
     console.print(f"[green]Model configuration saved:[/green] {model_name}")
     console.print(f"[dim]Use 'openarc load {model_name}' to load this model.[/dim]")
 
-
-# Hand-declared load_config flags, plus click's own --help. Everything else in
-# the help comes from the contracts via option_groups().
-_LOAD_OPTIONS = [
-    "help",
-    "model_name",
-    "model_path",
-    "engine",
-    "model_type",
-    "device",
-    "runtime_config",
-    "cache_dir",
-    "draft_model_path",
-    "draft_device",
-    "num_assistant_tokens",
-    "assistant_confidence_threshold",
-    "tool_call_parser",
-    "context_window",
-]
 
 # One help panel per config.yaml key, keyed by the command path rich_click
 # matches against. This mutates rich_click's own groups, so there is no custom

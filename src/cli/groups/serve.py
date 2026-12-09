@@ -36,6 +36,71 @@ def _startup_context_window_warning(server_config, name: str):
     )
 
 
+def handle_startup_models(server_config, load_models, startup_models):
+    """Validate the requested startup models, set OPENARC_STARTUP_MODELS and
+    warn about oversized context windows. Shared by `serve start` and `run`.
+
+    Args:
+        server_config: The ServerConfig instance to check names against.
+        load_models: Value of --load-models (str or None).
+        startup_models: Positional startup model names.
+
+    Returns:
+        The list of model names to load on startup (may be empty).
+    """
+    models_to_load = []
+    if load_models:
+        models_to_load.append(load_models)
+    if startup_models:
+        models_to_load.extend(startup_models)
+
+    if not models_to_load:
+        return []
+
+    saved_model_names = server_config.get_model_names()
+    missing = [m for m in models_to_load if m not in saved_model_names]
+
+    if missing:
+        console.print("[yellow]Warning: Models not in config (will be skipped):[/yellow]")
+        for m in missing:
+            console.print(f"   • {m}")
+        console.print("[dim]Use 'openarc list' to see saved configurations.[/dim]\n")
+
+    os.environ["OPENARC_STARTUP_MODELS"] = ",".join(models_to_load)
+    console.print(f"[blue]Models to load on startup:[/blue] {', '.join(models_to_load)}\n")
+
+    # Warn up-front (foreground) for startup models that pin an over-large
+    # context_window; register_load logs the same warning on the server side.
+    # Models missing from the config are already flagged above and skipped.
+    for name in models_to_load:
+        if name in missing:
+            continue
+        warning = _startup_context_window_warning(server_config, name)
+        if warning:
+            console.print(f"[red bold]{warning}[/red bold]\n")
+
+    return models_to_load
+
+
+def handle_api_key(use_api_key: bool) -> None:
+    """Validate --use-api-key and set OPENARC_API_KEY_REQUIRED. Shared by
+    `serve start` and `run`. deps.py reads the variable at server import time,
+    so callers must invoke this before the server starts.
+
+    Raises:
+        SystemExit: When --use-api-key was given without OPENARC_API_KEY set.
+    """
+    if use_api_key:
+        if not os.getenv("OPENARC_API_KEY"):
+            console.print("[red]Error: You chose to require an API key but OPENARC_API_KEY has not been set.[/red]")
+            raise SystemExit(1)
+        os.environ["OPENARC_API_KEY_REQUIRED"] = "true"
+        console.print("[blue]OPENARC_API_KEY_REQUIRED=[/blue][green]True[/green] [dim][Clients connecting to the server must authenticate with OPENARC_API_KEY][/dim]")
+    else:
+        os.environ["OPENARC_API_KEY_REQUIRED"] = "false"
+        console.print("[blue]OPENARC_API_KEY_REQUIRED=[/blue][yellow]False[/yellow] [dim][Clients do not need to authenticate.][/dim]")
+
+
 @serve.command("start")
 @click.option("--host", type=str, default="0.0.0.0", show_default=True,
               help="""
@@ -73,44 +138,9 @@ def start(ctx, host, port, load_models, use_api_key, verbose, startup_models):
     console.print(f"[dim]Using configuration: {ctx.obj.server_config.config_file}[/dim]")
 
     # Handle startup models
-    models_to_load = []
-    if load_models:
-        models_to_load.append(load_models)
-    if startup_models:
-        models_to_load.extend(startup_models)
+    handle_startup_models(ctx.obj.server_config, load_models, startup_models)
 
-    if models_to_load:
-        saved_model_names = ctx.obj.server_config.get_model_names()
-        missing = [m for m in models_to_load if m not in saved_model_names]
-
-        if missing:
-            console.print("[yellow]Warning: Models not in config (will be skipped):[/yellow]")
-            for m in missing:
-                console.print(f"   • {m}")
-            console.print("[dim]Use 'openarc list' to see saved configurations.[/dim]\n")
-
-        os.environ["OPENARC_STARTUP_MODELS"] = ",".join(models_to_load)
-        console.print(f"[blue]Models to load on startup:[/blue] {', '.join(models_to_load)}\n")
-
-        # Warn up-front (foreground) for startup models that pin an over-large
-        # context_window; register_load logs the same warning on the server side.
-        # Models missing from the config are already flagged above and skipped.
-        for name in models_to_load:
-            if name in missing:
-                continue
-            warning = _startup_context_window_warning(ctx.obj.server_config, name)
-            if warning:
-                console.print(f"[red bold]{warning}[/red bold]\n")
-
-    if use_api_key:
-        if not os.getenv("OPENARC_API_KEY"):
-            console.print("[red]Error: You chose to require an API key but OPENARC_API_KEY has not been set.[/red]")
-            raise SystemExit(1)
-        os.environ["OPENARC_API_KEY_REQUIRED"] = "true"
-        console.print("[blue]OPENARC_API_KEY_REQUIRED=[/blue][green]True[/green] [dim][Clients connecting to the server must authenticate with OPENARC_API_KEY][/dim]")
-    else:
-        os.environ["OPENARC_API_KEY_REQUIRED"] = "false"
-        console.print("[blue]OPENARC_API_KEY_REQUIRED=[/blue][yellow]False[/yellow] [dim][Clients do not need to authenticate.][/dim]")
+    handle_api_key(use_api_key)
 
     console.print(f"[green]Starting OpenArc server on {host}:{port}[/green]")
     start_server(host=host, port=port, verbose=verbose)
